@@ -31,7 +31,7 @@ if [ "$os" = "Darwin" ]; then
     name=parts[n];
     if (name == "") name=$0;
     printf "%s\t%.1f\t%d\t%s\n", pid, cpu, rss, name
-  }' | sort -t "$(printf '\t')" -k2,2nr | head -n 15
+  }' | sort -t "$(printf '\t')" -k2,2nr | head -n 25
   echo "===PROCS_MEM==="
   ps -axo pid=,pcpu=,rss=,comm= 2>/dev/null | awk '{
     pid=$1; cpu=$2+0; rss=$3+0;
@@ -41,7 +41,7 @@ if [ "$os" = "Darwin" ]; then
     name=parts[n];
     if (name == "") name=$0;
     printf "%s\t%.1f\t%d\t%s\n", pid, cpu, rss, name
-  }' | sort -t "$(printf '\t')" -k3,3nr | head -n 15
+  }' | sort -t "$(printf '\t')" -k3,3nr | head -n 25
 else
   if [ -r /etc/os-release ]; then
     ver=$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2; exit}' /etc/os-release)
@@ -79,14 +79,14 @@ else
     $1=""; $2=""; $3="";
     sub(/^[ \t]+/, "");
     printf "%s\t%.1f\t%d\t%s\n", pid, cpu, rss, $0
-  }' | sort -t "$(printf '\t')" -k2,2nr | head -n 15
+  }' | sort -t "$(printf '\t')" -k2,2nr | head -n 25
   echo "===PROCS_MEM==="
   ps -eo pid=,pcpu=,rss=,comm= 2>/dev/null | awk '{
     pid=$1; cpu=$2+0; rss=$3+0;
     $1=""; $2=""; $3="";
     sub(/^[ \t]+/, "");
     printf "%s\t%.1f\t%d\t%s\n", pid, cpu, rss, $0
-  }' | sort -t "$(printf '\t')" -k3,3nr | head -n 15
+  }' | sort -t "$(printf '\t')" -k3,3nr | head -n 25
 fi
 """#
 }

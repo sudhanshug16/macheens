@@ -5,6 +5,7 @@ struct AddMachineView: View {
     let store: FleetStore
     let editing: MachineConfig?
     let onClose: () -> Void
+    let onOpenImport: () -> Void
 
     @State private var sshTarget: String = ""
     @State private var displayName: String = ""
@@ -85,14 +86,15 @@ struct AddMachineView: View {
                     .tracking(0.5)
                     .foregroundStyle(Theme.inkLabel)
                 Spacer()
-                Text("\(discoveredHosts.count) hosts")
-                    .font(Theme.mono(10))
-                    .foregroundStyle(Theme.inkMuted)
+                Button("Browse all \(discoveredHosts.count) →", action: onOpenImport)
+                    .buttonStyle(.plain)
+                    .font(Theme.mono(10, weight: .semibold))
+                    .foregroundStyle(Theme.accentText)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal, showsIndicators: true) {
                 HStack(spacing: 6) {
-                    ForEach(discoveredHosts.prefix(12)) { host in
+                    ForEach(discoveredHosts) { host in
                         let isSelected = selectedChipAlias == host.alias
                         Button {
                             selectedChipAlias = host.alias

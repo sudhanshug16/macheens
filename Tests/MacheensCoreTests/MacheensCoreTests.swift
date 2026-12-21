@@ -35,7 +35,7 @@ final class MacheensCoreTests: XCTestCase {
         XCTAssertEqual(hosts[0].hostName, "10.0.0.14")
         XCTAssertEqual(hosts[0].user, "sudhanshu")
         XCTAssertEqual(hosts[0].port, 2222)
-        XCTAssertEqual(hosts[0].displayTarget, "sudhanshu@10.0.0.14")
+        XCTAssertEqual(hosts[0].displayTarget, "sudhanshu@10.0.0.14:2222")
         XCTAssertEqual(hosts[3].hostName, "vps.example.net")
         XCTAssertEqual(hosts[3].user, "ubuntu")
     }
@@ -291,6 +291,122 @@ final class MacheensCoreTests: XCTestCase {
         XCTAssertGreaterThan(parsed.telemetry.memoryUsedBytes, 0)
         XCTAssertFalse(parsed.telemetry.processes.isEmpty)
     }
+
+    // MARK: - Recursive SSH Config Includes
+
+    func testSSHConfigParserFollowsIncludesAndGlobs() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("macheens-ssh-\(UUID().uuidString)")
+        let sshDir = tempDir.appendingPathComponent(".ssh", isDirectory: true)
+        let confD = sshDir.appendingPathComponent("config.d", isDirectory: true)
+        try FileManager.default.createDirectory(at: confD, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mainConfig = """
+        Include config.d/*.conf
+        Host primary-mac
+            HostName 192.168.1.20
+            User admin
+        """
+        let includedConfig = """
+        Include ../config
+        Host gpu-box
+            HostName 10.0.0.42
+            User ubuntu
+            Port 2222
+        """
+
+        let mainURL = sshDir.appendingPathComponent("config")
+        try mainConfig.write(to: mainURL, atomically: true, encoding: .utf8)
+        try includedConfig.write(to: confD.appendingPathComponent("homelab.conf"), atomically: true, encoding: .utf8)
+
+        let hosts = SSHConfigParser.loadLocalHosts(configURL: mainURL, sshDirectory: sshDir)
+        XCTAssertEqual(hosts.map(\.alias), ["primary-mac", "gpu-box"])
+        XCTAssertEqual(hosts[1].displayTarget, "ubuntu@10.0.0.42:2222")
+    }
+
+    // MARK: - Updates & SemVer
+
+    func testAppVersionComparison() {
+        XCTAssertLessThan(AppVersion(string: "0.1.2")!, AppVersion(string: "v0.1.10")!)
+        XCTAssertLessThan(AppVersion(string: "0.1.0-local")!, AppVersion(string: "0.1.0")!)
+        XCTAssertEqual(AppVersion(string: "v0.1.3"), AppVersion(string: "0.1.3"))
+        XCTAssertLessThan(AppVersion(string: "0.1.9")!, AppVersion(string: "0.2.0")!)
+    }
+
+    func testUpdateParserAndChecksums() throws {
+        let json = """
+        {
+          "tag_name": "v0.1.5",
+          "html_url": "https://github.com/sudhanshug16/macheens/releases/tag/v0.1.5",
+          "body": "Signed release",
+          "assets": [
+            {
+              "name": "macheens-v0.1.5-macos.zip",
+              "browser_download_url": "https://example.com/macheens-v0.1.5-macos.zip"
+            },
+            {
+              "name": "macheens-v0.1.5-macos.dmg",
+              "browser_download_url": "https://example.com/macheens-v0.1.5-macos.dmg"
+            },
+            {
+              "name": "SHA256SUMS.txt",
+              "browser_download_url": "https://example.com/SHA256SUMS.txt"
+            }
+          ]
+        }
+        """
+
+        let release = try UpdateParser.parseRelease(from: Data(json.utf8))
+        XCTAssertEqual(release.version, AppVersion(major: 0, minor: 1, patch: 5))
+        XCTAssertEqual(release.zipAssetName, "macheens-v0.1.5-macos.zip")
+        XCTAssertNotNil(release.dmgAssetURL)
+        XCTAssertNotNil(release.checksumsURL)
+
+        let sums = """
+        abcdef0123456789  macheens-v0.1.5-macos.zip
+        9999999999999999  macheens-v0.1.5-macos.dmg
+        """
+        XCTAssertEqual(
+            UpdateParser.parseExpectedSHA256(from: sums, forFileName: "macheens-v0.1.5-macos.zip"),
+            "abcdef0123456789"
+        )
+    }
+
+    @MainActor
+    func testUpdateServiceDetectsNewerReleaseAndDismissesBanner() async {
+        let release = ReleaseInfo(
+            version: AppVersion(major: 0, minor: 1, patch: 9),
+            tagName: "v0.1.9",
+            htmlURL: URL(string: "https://github.com/sudhanshug16/macheens/releases/tag/v0.1.9")!,
+            zipAssetURL: URL(string: "https://example.com/macheens-v0.1.9-macos.zip"),
+            zipAssetName: "macheens-v0.1.9-macos.zip",
+            dmgAssetURL: URL(string: "https://example.com/macheens-v0.1.9-macos.dmg"),
+            checksumsURL: nil,
+            releaseNotes: ""
+        )
+        let fetcher = MockReleaseFetcher(release: release)
+        let service = UpdateService(
+            currentVersionString: "0.1.2",
+            fetcher: fetcher,
+            autoCheckEnabled: false
+        )
+
+        await service.checkForUpdates(userInitiated: true)
+        XCTAssertEqual(service.status, .available(release))
+        XCTAssertEqual(service.bannerRelease, release)
+
+        service.dismissBanner()
+        XCTAssertNil(service.bannerRelease)
+    }
+}
+
+private final class MockReleaseFetcher: ReleaseFetcher, @unchecked Sendable {
+    let release: ReleaseInfo
+    init(release: ReleaseInfo) { self.release = release }
+
+    func fetchLatestRelease() async throws -> ReleaseInfo { release }
+    func downloadFile(from url: URL) async throws -> URL { throw UpdateError.missingDownloadAsset }
+    func fetchText(from url: URL) async throws -> String { "" }
 }
 
 private final class MockTelemetryClient: TelemetryClient, @unchecked Sendable {

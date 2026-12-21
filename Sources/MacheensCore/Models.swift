@@ -254,17 +254,37 @@ public struct AppPreferences: Codable, Sendable, Equatable {
     public var menuBarStyle: MenuBarStyle
     public var highCPUThreshold: Double
     public var highRAMThreshold: Double
+    public var autoCheckForUpdates: Bool
 
     public init(
         defaultPollIntervalSeconds: Int = 5,
         menuBarStyle: MenuBarStyle = .onlineCount,
         highCPUThreshold: Double = 75.0,
-        highRAMThreshold: Double = 85.0
+        highRAMThreshold: Double = 85.0,
+        autoCheckForUpdates: Bool = true
     ) {
         self.defaultPollIntervalSeconds = defaultPollIntervalSeconds
         self.menuBarStyle = menuBarStyle
         self.highCPUThreshold = highCPUThreshold
         self.highRAMThreshold = highRAMThreshold
+        self.autoCheckForUpdates = autoCheckForUpdates
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case defaultPollIntervalSeconds
+        case menuBarStyle
+        case highCPUThreshold
+        case highRAMThreshold
+        case autoCheckForUpdates
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultPollIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .defaultPollIntervalSeconds) ?? 5
+        menuBarStyle = try c.decodeIfPresent(MenuBarStyle.self, forKey: .menuBarStyle) ?? .onlineCount
+        highCPUThreshold = try c.decodeIfPresent(Double.self, forKey: .highCPUThreshold) ?? 75.0
+        highRAMThreshold = try c.decodeIfPresent(Double.self, forKey: .highRAMThreshold) ?? 85.0
+        autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
     }
 }
 

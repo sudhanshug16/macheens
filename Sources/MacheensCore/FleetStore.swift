@@ -20,6 +20,7 @@ public final class FleetStore {
             }
         }
     }
+    public private(set) var openDetailWindowIDs: Set<UUID> = []
     public private(set) var lastPollAt: Date?
     public private(set) var isRefreshing: Bool = false
 
@@ -27,7 +28,7 @@ public final class FleetStore {
     private let persistence: any StatePersistence
     private var pollTasks: [UUID: Task<Void, Never>] = [:]
     private var previousSamples: [UUID: CPUSample] = [:]
-    private let historyLimit = 10
+    private let historyLimit = 20
 
     public init(
         client: any TelemetryClient = SSHMultiplexClient(),
@@ -96,6 +97,29 @@ public final class FleetStore {
         startPoller(for: config.id)
     }
 
+    public func addMachines(_ configs: [MachineConfig]) {
+        guard !configs.isEmpty else { return }
+        for config in configs {
+            let state = MachineState(config: config, status: .connecting)
+            machines.append(state)
+        }
+        persist()
+        for config in configs {
+            startPoller(for: config.id)
+        }
+    }
+
+    public func registerDetailWindow(machineID: UUID) {
+        let inserted = openDetailWindowIDs.insert(machineID).inserted
+        if inserted {
+            refresh(machineID: machineID)
+        }
+    }
+
+    public func unregisterDetailWindow(machineID: UUID) {
+        openDetailWindowIDs.remove(machineID)
+    }
+
     public func updateMachine(_ config: MachineConfig) {
         guard let idx = machines.firstIndex(where: { $0.id == config.id }) else { return }
         let oldConfig = machines[idx].config
@@ -120,6 +144,7 @@ public final class FleetStore {
         if focusedMachineID == id {
             focusedMachineID = nil
         }
+        openDetailWindowIDs.remove(id)
         persist()
     }
 
@@ -213,10 +238,10 @@ public final class FleetStore {
     private func nextPollDelay(for machineID: UUID) -> Int {
         guard let state = state(for: machineID) else { return 5 }
         let base = max(2, state.config.pollIntervalSeconds)
+        if openDetailWindowIDs.contains(machineID) || (isPopoverOpen && focusedMachineID == machineID) {
+            return min(base, 3)
+        }
         if isPopoverOpen {
-            if focusedMachineID == machineID {
-                return min(base, 3)
-            }
             return base
         }
         // Slow down cleanly in background when popover is closed

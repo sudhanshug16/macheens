@@ -6,6 +6,7 @@ struct FleetOverviewView: View {
     let store: FleetStore
     let onSelectMachine: (UUID) -> Void
     let onAddMachine: () -> Void
+    let onImportSSHConfig: () -> Void
     let onEditMachine: (MachineConfig) -> Void
     let onOpenSettings: () -> Void
 
@@ -40,6 +41,13 @@ struct FleetOverviewView: View {
                     isSpinning: store.isRefreshing
                 ) {
                     store.refreshAll()
+                }
+
+                HeaderIconButton(
+                    systemName: "square.and.arrow.down",
+                    help: "Import from ~/.ssh/config"
+                ) {
+                    onImportSSHConfig()
                 }
 
                 HeaderIconButton(
@@ -117,7 +125,7 @@ struct FleetOverviewView: View {
                         onRetry: { store.refresh(machineID: machine.id) }
                     )
                     .contextMenu {
-                        Button("Inspect Processes") {
+                        Button("Open Monitor Window") {
                             onSelectMachine(machine.id)
                         }
                         Button("Open SSH in Terminal") {
