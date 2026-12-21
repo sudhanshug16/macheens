@@ -2,16 +2,54 @@ import AppKit
 import MacheensCore
 import SwiftUI
 
+enum ProcessViewMode: String, CaseIterable, Identifiable {
+    case grouped = "Grouped"
+    case flat = "All PIDs"
+
+    var id: String { rawValue }
+}
+
+struct PendingKillRequest: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let pids: [Int]
+
+    var title: String {
+        if pids.count == 1, let pid = pids.first {
+            return "Stop \"\(label)\" (PID \(pid))?"
+        }
+        return "Stop \(pids.count) \"\(label)\" processes?"
+    }
+
+    var message: String {
+        let pidList = pids.prefix(6).map(String.init).joined(separator: ", ")
+        let suffix = pids.count > 6 ? "…" : ""
+        return "Send a signal over SSH to PIDs: \(pidList)\(suffix). Quit (SIGTERM) asks processes to exit cleanly; Force Quit (SIGKILL) terminates immediately."
+    }
+}
+
 struct MachineDetailWindowView: View {
     let store: FleetStore
     let machineID: UUID
     let onOpenEdit: (UUID) -> Void
 
+    @State private var viewMode: ProcessViewMode = .grouped
     @State private var searchText: String = ""
-    @State private var sortOrder: [KeyPathComparator<ProcessSnapshot>] = [
+
+    @State private var flatSortOrder: [KeyPathComparator<ProcessSnapshot>] = [
         .init(\.cpuPercent, order: .reverse)
     ]
+    @State private var groupSortOrder: [KeyPathComparator<ProcessGroup>] = [
+        .init(\.totalCPUPercent, order: .reverse)
+    ]
+
     @State private var selectedPID: ProcessSnapshot.ID?
+    @State private var selectedGroupID: ProcessGroup.ID?
+
+    @State private var pendingKill: PendingKillRequest?
+    @State private var isSendingSignal: Bool = false
+    @State private var actionError: String?
+    @State private var actionNotice: String?
 
     private var machine: MachineState? {
         store.state(for: machineID)
@@ -20,74 +58,197 @@ struct MachineDetailWindowView: View {
     var body: some View {
         NavigationStack {
             Group {
-            if let machine {
-                TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                    VStack(spacing: 0) {
-                        if let telemetry = machine.telemetry {
-                            telemetryHeader(machine: machine, telemetry: telemetry, now: context.date)
-                            Divider()
-                            processTable(machine: machine, telemetry: telemetry)
-                        } else {
-                            ContentUnavailableView {
-                                Label(
-                                    machine.status == .connecting ? "Connecting via SSH…" : "Machine Offline",
-                                    systemImage: machine.status == .connecting ? "network" : "wifi.slash"
-                                )
-                            } description: {
-                                Text(machine.lastError ?? "Waiting for SSH telemetry from \(machine.config.sshTarget)")
-                            } actions: {
-                                Button("Retry Now") {
-                                    store.refresh(machineID: machine.id)
+                if let machine {
+                    TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                        VStack(spacing: 0) {
+                            if let telemetry = machine.telemetry {
+                                telemetryHeader(machine: machine, telemetry: telemetry, now: context.date)
+
+                                if let actionError {
+                                    feedbackBanner(text: actionError, isError: true) {
+                                        self.actionError = nil
+                                    }
+                                } else if let actionNotice {
+                                    feedbackBanner(text: actionNotice, isError: false) {
+                                        self.actionNotice = nil
+                                    }
                                 }
-                                .buttonStyle(.borderedProminent)
+
+                                Divider()
+
+                                switch viewMode {
+                                case .grouped:
+                                    groupedProcessTable(machine: machine, telemetry: telemetry)
+                                case .flat:
+                                    flatProcessTable(machine: machine, telemetry: telemetry)
+                                }
+                            } else {
+                                ContentUnavailableView {
+                                    Label(
+                                        machine.status == .connecting ? "Connecting via SSH…" : "Machine Offline",
+                                        systemImage: machine.status == .connecting ? "network" : "wifi.slash"
+                                    )
+                                } description: {
+                                    Text(machine.lastError ?? "Waiting for SSH telemetry from \(machine.config.sshTarget)")
+                                } actions: {
+                                    Button("Retry Now") {
+                                        store.refresh(machineID: machine.id)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
-                }
-                .navigationTitle(machine.config.name)
-                .navigationSubtitle(subtitleText(for: machine))
-                .searchable(text: $searchText, placement: .toolbar, prompt: "Filter process or PID")
-                .toolbar {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Button {
-                            store.refresh(machineID: machine.id)
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
+                    .navigationTitle(machine.config.name)
+                    .navigationSubtitle(subtitleText(for: machine))
+                    .searchable(text: $searchText, placement: .toolbar, prompt: "Filter process or PID")
+                    .toolbar {
+                        ToolbarItem(placement: .automatic) {
+                            Picker("Process View", selection: $viewMode) {
+                                ForEach(ProcessViewMode.allCases) { mode in
+                                    Text(mode.rawValue).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 152)
                         }
-                        .help("Refresh telemetry now")
 
-                        Button {
-                            onOpenEdit(machine.id)
-                        } label: {
-                            Label("Edit", systemImage: "slider.horizontal.3")
-                        }
-                        .help("Edit SSH host settings")
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            Button {
+                                if let req = selectedKillRequest(for: machine) {
+                                    pendingKill = req
+                                }
+                            } label: {
+                                Label("Stop Process", systemImage: "xmark.octagon")
+                            }
+                            .help("Stop or Force Quit selected process")
+                            .disabled(selectedKillRequest(for: machine) == nil || isSendingSignal)
 
-                        Button {
-                            TerminalLauncher.openSSH(for: machine.config)
-                        } label: {
-                            Label("Open SSH", systemImage: "terminal")
+                            Button {
+                                store.refresh(machineID: machine.id)
+                            } label: {
+                                Label("Refresh", systemImage: "arrow.clockwise")
+                            }
+                            .help("Refresh telemetry now")
+
+                            Button {
+                                onOpenEdit(machine.id)
+                            } label: {
+                                Label("Edit", systemImage: "slider.horizontal.3")
+                            }
+                            .help("Edit SSH host settings")
+
+                            Button {
+                                TerminalLauncher.openSSH(for: machine.config)
+                            } label: {
+                                Label("Open SSH", systemImage: "terminal")
+                            }
+                            .help("Open interactive SSH session in Terminal")
                         }
-                        .help("Open interactive SSH session in Terminal")
                     }
+                    .confirmationDialog(
+                        pendingKill?.title ?? "Stop Process?",
+                        isPresented: Binding(
+                            get: { pendingKill != nil },
+                            set: { if !$0 { pendingKill = nil } }
+                        ),
+                        presenting: pendingKill
+                    ) { request in
+                        Button("Quit (SIGTERM)") {
+                            executeKill(request: request, signal: .terminate, machineID: machine.id)
+                        }
+                        Button("Force Quit (SIGKILL)", role: .destructive) {
+                            executeKill(request: request, signal: .kill, machineID: machine.id)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { request in
+                        Text(request.message)
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "Machine Removed",
+                        systemImage: "server.rack",
+                        description: Text("This host is no longer in your macheens fleet.")
+                    )
                 }
-            } else {
-                ContentUnavailableView(
-                    "Machine Removed",
-                    systemImage: "server.rack",
-                    description: Text("This host is no longer in your macheens fleet.")
-                )
+            }
+            .onAppear {
+                store.registerDetailWindow(machineID: machineID)
+            }
+            .onDisappear {
+                store.unregisterDetailWindow(machineID: machineID)
             }
         }
-        .onAppear {
-            store.registerDetailWindow(machineID: machineID)
-        }
-        .onDisappear {
-            store.unregisterDetailWindow(machineID: machineID)
-        }
+    }
+
+    // MARK: - Selection & Kill Helpers
+
+    private func selectedKillRequest(for machine: MachineState) -> PendingKillRequest? {
+        guard let telemetry = machine.telemetry else { return nil }
+        switch viewMode {
+        case .grouped:
+            guard let id = selectedGroupID,
+                  let group = filteredGroups(telemetry).first(where: { $0.id == id }) else {
+                return nil
+            }
+            return PendingKillRequest(label: group.name, pids: group.pids)
+        case .flat:
+            guard let pid = selectedPID,
+                  let proc = telemetry.processes.first(where: { $0.pid == pid }) else {
+                return nil
+            }
+            return PendingKillRequest(label: proc.name, pids: [proc.pid])
         }
     }
+
+    private func executeKill(request: PendingKillRequest, signal: ProcessSignal, machineID: UUID) {
+        actionError = nil
+        actionNotice = nil
+        isSendingSignal = true
+
+        Task {
+            do {
+                try await store.stopProcesses(pids: request.pids, signal: signal, on: machineID)
+                await MainActor.run {
+                    isSendingSignal = false
+                    let verb = signal == .kill ? "Sent SIGKILL" : "Sent SIGTERM"
+                    actionNotice = request.pids.count == 1
+                        ? "\(verb) to \(request.label) (PID \(request.pids[0]))"
+                        : "\(verb) to \(request.pids.count) \(request.label) processes"
+                }
+            } catch {
+                await MainActor.run {
+                    isSendingSignal = false
+                    actionError = "Failed to stop \(request.label): \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func feedbackBanner(text: String, isError: Bool, onDismiss: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(isError ? Color.orange : Color.green)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer()
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background((isError ? Color.orange : Color.green).opacity(0.12))
+    }
+
+    // MARK: - Telemetry Header
 
     private func subtitleText(for machine: MachineState) -> String {
         guard let telemetry = machine.telemetry else {
@@ -106,7 +267,6 @@ struct MachineDetailWindowView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                // CPU Card
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -137,7 +297,6 @@ struct MachineDetailWindowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // RAM Card
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -170,7 +329,6 @@ struct MachineDetailWindowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // Power / Battery Card
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
                         switch telemetry.power {
@@ -229,7 +387,15 @@ struct MachineDetailWindowView: View {
 
                 Spacer()
 
-                Text("Top \(filteredProcesses(telemetry).count) processes · polling every \(min(machine.config.pollIntervalSeconds, 3))s")
+                let summary: String = {
+                    switch viewMode {
+                    case .grouped:
+                        return "\(filteredGroups(telemetry).count) groups (\(filteredProcesses(telemetry).count) processes) · polling every \(min(machine.config.pollIntervalSeconds, 3))s"
+                    case .flat:
+                        return "\(filteredProcesses(telemetry).count) processes · polling every \(min(machine.config.pollIntervalSeconds, 3))s"
+                    }
+                }()
+                Text(summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -269,6 +435,8 @@ struct MachineDetailWindowView: View {
         return parts.isEmpty ? "Live SSH" : parts.joined(separator: " · ")
     }
 
+    // MARK: - Filtering & Grouping
+
     private func filteredProcesses(_ telemetry: MachineTelemetry) -> [ProcessSnapshot] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered: [ProcessSnapshot]
@@ -279,12 +447,128 @@ struct MachineDetailWindowView: View {
                 $0.name.lowercased().contains(q) || "\($0.pid)".contains(q)
             }
         }
-        return filtered.sorted(using: sortOrder)
+        return filtered.sorted(using: flatSortOrder)
     }
 
-    private func processTable(machine: MachineState, telemetry: MachineTelemetry) -> some View {
+    private func filteredGroups(_ telemetry: MachineTelemetry) -> [ProcessGroup] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let groups = ProcessGroup.group(telemetry.processes)
+        let filtered: [ProcessGroup]
+        if q.isEmpty {
+            filtered = groups
+        } else {
+            filtered = groups.filter { group in
+                group.name.lowercased().contains(q)
+                    || group.pids.contains(where: { "\($0)".contains(q) })
+            }
+        }
+        return filtered.sorted(using: groupSortOrder)
+    }
+
+    // MARK: - Grouped Process Table
+
+    private func groupedProcessTable(machine: MachineState, telemetry: MachineTelemetry) -> some View {
+        let rows = filteredGroups(telemetry)
+        return Table(rows, selection: $selectedGroupID, sortOrder: $groupSortOrder) {
+            TableColumn("Process", value: \.name) { group in
+                HStack(spacing: 6) {
+                    if group.totalCPUPercent >= 20 {
+                        Circle()
+                            .fill(.orange)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(group.name)
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(1)
+                    if group.count > 1 {
+                        Text("×\(group.count)")
+                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.quaternary, in: Capsule())
+                    }
+                }
+            }
+            .width(min: 180, ideal: 250)
+
+            TableColumn("PIDs", value: \.count) { group in
+                Text(group.pidSummary)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .width(min: 66, ideal: 82, max: 100)
+
+            TableColumn("CPU", value: \.totalCPUPercent) { group in
+                Text(group.formattedCPU)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(group.totalCPUPercent >= 20 ? Color.orange : Color.primary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .width(min: 68, ideal: 82, max: 105)
+
+            TableColumn("Memory", value: \.totalMemoryBytes) { group in
+                Text(group.formattedMemory)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .width(min: 76, ideal: 90, max: 115)
+
+            TableColumn("") { group in
+                Button {
+                    pendingKill = PendingKillRequest(label: group.name, pids: group.pids)
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(group.count == 1 ? "Stop \(group.name)" : "Stop all \(group.count) \(group.name) processes")
+                .disabled(isSendingSignal)
+            }
+            .width(24)
+        }
+        .contextMenu(forSelectionType: ProcessGroup.ID.self) { selected in
+            if let id = selected.first, let group = rows.first(where: { $0.id == id }) {
+                Button {
+                    pendingKill = PendingKillRequest(label: group.name, pids: group.pids)
+                } label: {
+                    Label(
+                        group.count == 1 ? "Stop Process…" : "Stop All \(group.count) Processes…",
+                        systemImage: "xmark.octagon"
+                    )
+                }
+
+                if group.count > 1 {
+                    Button("Inspect Individual PIDs") {
+                        searchText = group.name
+                        viewMode = .flat
+                    }
+                }
+
+                Divider()
+
+                Button("Copy Process Name") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(group.name, forType: .string)
+                }
+                Button("Copy PID\(group.count > 1 ? "s" : "")") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(group.pids.map(String.init).joined(separator: " "), forType: .string)
+                }
+                Divider()
+                Button("Open SSH in Terminal") {
+                    TerminalLauncher.openSSH(for: machine.config)
+                }
+            }
+        }
+    }
+
+    // MARK: - Individual PIDs Process Table
+
+    private func flatProcessTable(machine: MachineState, telemetry: MachineTelemetry) -> some View {
         let rows = filteredProcesses(telemetry)
-        return Table(rows, selection: $selectedPID, sortOrder: $sortOrder) {
+        return Table(rows, selection: $selectedPID, sortOrder: $flatSortOrder) {
             TableColumn("Process", value: \.name) { proc in
                 HStack(spacing: 6) {
                     if proc.cpuPercent >= 20 {
@@ -297,7 +581,7 @@ struct MachineDetailWindowView: View {
                         .lineLimit(1)
                 }
             }
-            .width(min: 180, ideal: 260)
+            .width(min: 180, ideal: 250)
 
             TableColumn("PID", value: \.pid) { proc in
                 Text("\(proc.pid)")
@@ -310,20 +594,41 @@ struct MachineDetailWindowView: View {
             TableColumn("CPU", value: \.cpuPercent) { proc in
                 Text(proc.formattedCPU)
                     .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(proc.cpuPercent >= 20 ? .orange : .primary)
+                    .foregroundStyle(proc.cpuPercent >= 20 ? Color.orange : Color.primary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .width(min: 70, ideal: 86, max: 110)
+            .width(min: 68, ideal: 82, max: 105)
 
             TableColumn("Memory", value: \.memoryBytes) { proc in
                 Text(proc.formattedMemory)
                     .font(.system(.body, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .width(min: 80, ideal: 96, max: 120)
+            .width(min: 76, ideal: 90, max: 115)
+
+            TableColumn("") { proc in
+                Button {
+                    pendingKill = PendingKillRequest(label: proc.name, pids: [proc.pid])
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Stop \(proc.name) (PID \(proc.pid))")
+                .disabled(isSendingSignal)
+            }
+            .width(24)
         }
         .contextMenu(forSelectionType: ProcessSnapshot.ID.self) { selected in
             if let pid = selected.first, let proc = telemetry.processes.first(where: { $0.pid == pid }) {
+                Button {
+                    pendingKill = PendingKillRequest(label: proc.name, pids: [proc.pid])
+                } label: {
+                    Label("Stop Process (PID \(proc.pid))…", systemImage: "xmark.octagon")
+                }
+
+                Divider()
+
                 Button("Copy PID (\(proc.pid))") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString("\(proc.pid)", forType: .string)

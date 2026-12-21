@@ -398,6 +398,75 @@ final class MacheensCoreTests: XCTestCase {
         service.dismissBanner()
         XCTAssertNil(service.bannerRelease)
     }
+
+    // MARK: - Process Grouping & Signaling
+
+    func testProcessGroupAggregatesCPUAndMemory() {
+        let procs = [
+            ProcessSnapshot(pid: 101, name: "node", cpuPercent: 12.5, memoryBytes: 200_000_000),
+            ProcessSnapshot(pid: 102, name: "node", cpuPercent: 7.5, memoryBytes: 300_000_000),
+            ProcessSnapshot(pid: 205, name: "ollama", cpuPercent: 45.0, memoryBytes: 4_000_000_000)
+        ]
+
+        let groups = ProcessGroup.group(procs)
+        XCTAssertEqual(groups.map(\.name), ["ollama", "node"])
+        XCTAssertEqual(groups[0].count, 1)
+        XCTAssertEqual(groups[0].pidSummary, "205")
+        XCTAssertEqual(groups[1].count, 2)
+        XCTAssertEqual(groups[1].pids, [101, 102])
+        XCTAssertEqual(groups[1].totalCPUPercent, 20.0, accuracy: 0.01)
+        XCTAssertEqual(groups[1].totalMemoryBytes, 500_000_000)
+        XCTAssertEqual(groups[1].pidSummary, "2 procs")
+    }
+
+    @MainActor
+    func testFleetStoreStopProcessesSendsSignalAndRefreshes() async throws {
+        let mockClient = MockTelemetryClient()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let persistence = JSONStatePersistence(fileURL: tempDir.appendingPathComponent("config.json"))
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = FleetStore(client: mockClient, persistence: persistence, autoStart: false)
+        let cfg = MachineConfig(name: "dev-box", sshTarget: "user@dev-box")
+        store.addMachine(cfg)
+
+        mockClient.nextResult = .success(
+            ProbeResult(
+                telemetry: MachineTelemetry(
+                    os: .linux,
+                    osVersion: "Ubuntu 24.04",
+                    uptime: "1d 2h",
+                    loadAverage: "0.4",
+                    coreCount: 4,
+                    cpuPercent: 5.0,
+                    memoryUsedBytes: 1_000_000_000,
+                    memoryTotalBytes: 8_000_000_000,
+                    power: .acOnly,
+                    processes: [],
+                    latencyMs: 8
+                ),
+                cpuSample: nil
+            )
+        )
+
+        try await store.stopProcesses(pids: [401, 402], signal: .kill, on: cfg.id)
+        XCTAssertEqual(mockClient.lastSignal, .kill)
+        XCTAssertEqual(mockClient.lastSignalPIDs, [401, 402])
+        XCTAssertEqual(store.onlineCount, 1)
+    }
+
+    func testSSHMultiplexClientRefusesSystemPID() async {
+        let client = SSHMultiplexClient()
+        let cfg = MachineConfig(name: "test", sshTarget: "localhost")
+        do {
+            try await client.sendSignal(.kill, toPIDs: [0, 1], on: cfg)
+            XCTFail("Expected refusal for PID <= 1")
+        } catch let err as SSHClientError {
+            XCTAssertEqual(err, .commandFailed("refused to signal system PID"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }
 
 private final class MockReleaseFetcher: ReleaseFetcher, @unchecked Sendable {
@@ -411,9 +480,16 @@ private final class MockReleaseFetcher: ReleaseFetcher, @unchecked Sendable {
 
 private final class MockTelemetryClient: TelemetryClient, @unchecked Sendable {
     var nextResult: Result<ProbeResult, Error> = .failure(SSHClientError.timedOut)
+    var lastSignal: ProcessSignal?
+    var lastSignalPIDs: [Int] = []
 
     func probe(config: MachineConfig, previousCPUSample: CPUSample?) async throws -> ProbeResult {
         try nextResult.get()
+    }
+
+    func sendSignal(_ signal: ProcessSignal, toPIDs pids: [Int], on config: MachineConfig) async throws {
+        lastSignal = signal
+        lastSignalPIDs = pids
     }
 
     func closeConnection(for config: MachineConfig) async {}

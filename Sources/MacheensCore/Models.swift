@@ -57,6 +57,73 @@ public struct ProcessSnapshot: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
+public enum ProcessSignal: String, Sendable, Equatable {
+    case terminate = "TERM"
+    case kill = "KILL"
+
+    public var displayName: String {
+        switch self {
+        case .terminate: return "Stop (SIGTERM)"
+        case .kill: return "Force Quit (SIGKILL)"
+        }
+    }
+}
+
+public struct ProcessGroup: Identifiable, Sendable, Equatable {
+    public let name: String
+    public let processes: [ProcessSnapshot]
+    public let totalCPUPercent: Double
+    public let totalMemoryBytes: UInt64
+
+    public var id: String { name }
+    public var count: Int { processes.count }
+    public var pids: [Int] { processes.map(\.pid) }
+
+    public var primaryPID: Int {
+        processes.first?.pid ?? 0
+    }
+
+    public var formattedCPU: String {
+        String(format: "%.1f%%", totalCPUPercent)
+    }
+
+    public var formattedMemory: String {
+        ByteFormatter.formatCompact(totalMemoryBytes)
+    }
+
+    public var pidSummary: String {
+        if count == 1, let first = processes.first {
+            return "\(first.pid)"
+        }
+        return "\(count) procs"
+    }
+
+    public static func group(_ snapshots: [ProcessSnapshot]) -> [ProcessGroup] {
+        var buckets: [String: [ProcessSnapshot]] = [:]
+        for proc in snapshots {
+            buckets[proc.name, default: []].append(proc)
+        }
+        return buckets.map { name, items in
+            let sorted = items.sorted {
+                if $0.cpuPercent != $1.cpuPercent { return $0.cpuPercent > $1.cpuPercent }
+                return $0.memoryBytes > $1.memoryBytes
+            }
+            let totalCPU = sorted.reduce(0.0) { $0 + $1.cpuPercent }
+            let totalMem = sorted.reduce(UInt64(0)) { $0 + $1.memoryBytes }
+            return ProcessGroup(
+                name: name,
+                processes: sorted,
+                totalCPUPercent: totalCPU,
+                totalMemoryBytes: totalMem
+            )
+        }
+        .sorted {
+            if $0.totalCPUPercent != $1.totalCPUPercent { return $0.totalCPUPercent > $1.totalCPUPercent }
+            return $0.totalMemoryBytes > $1.totalMemoryBytes
+        }
+    }
+}
+
 public struct CPUSample: Sendable, Equatable {
     public let activeTicks: UInt64
     public let totalTicks: UInt64

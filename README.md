@@ -5,7 +5,7 @@
 <h1 align="center">macheens</h1>
 
 <p align="center">
-  A lightweight native macOS menu bar app for monitoring your Mac &amp; Linux machines over SSH.
+  A lightweight native macOS menu bar app for monitoring and managing your Mac &amp; Linux machines over SSH.
 </p>
 
 <p align="center">
@@ -19,25 +19,34 @@
   </a>
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/menubar-menu.png" width="38%" alt="macheens menu bar dropdown">
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/machine-monitor.png" width="58%" alt="macheens pop-out Activity Monitor window">
+</p>
+
 ---
 
 ## Install
 
 Download the latest signed &amp; notarized universal `.dmg` (Apple Silicon + Intel) from [**GitHub Releases**](https://github.com/sudhanshug16/macheens/releases/latest), open it, and drag **macheens.app** into `/Applications`.
 
-Once installed, **macheens** checks for new GitHub Releases automatically and supports one-click **Update &amp; Relaunch** right from the menu bar popover (with SHA-256 and `codesign` verification).
+Once installed, **macheens** checks GitHub Releases automatically and supports one-click **Update &amp; Relaunch** right from the menu bar (with SHA-256 and `codesign` verification).
 
 ## Features
 
-- **Menu bar status at a glance** — choose between online host count (`4/5`), peak CPU `%` when hot, or compact icon-only mode.
+- **Native macOS menu bar UI** — real `NSStatusItem` + `NSMenu` with an embedded live SwiftUI telemetry card, machine switcher pills, and automatic Light / Dark Mode &amp; Liquid Glass support.
 - **Real-time SSH telemetry** — single-roundtrip polling over multiplexed OpenSSH (`ControlMaster`):
-  - **CPU %** with a 10-bar sparkline history and load average (true `/proc/stat` delta on Linux, decaying `ps` load on macOS)
+  - **CPU %** with a 20-bar sparkline history and load average (true `/proc/stat` delta on Linux, decaying `ps` load on macOS)
   - **RAM %** and used / total GB
-  - **Battery %** &amp; charging status (gracefully shows `AC` on desktops, Mac Studios, and Linux servers)
-  - **Lightweight Activity Monitor** — top processes sortable by `CPU` or `RAM`, with PID, CPU %, memory usage, and a `#1 top process` preview right in the fleet list
-- **Zero-friction SSH** — reuses your existing `~/.ssh/config`, `ssh-agent`, keys, and `ProxyJump` rules, and auto-discovers hosts from `~/.ssh/config` for one-click setup.
-- **Smart polling** — polls faster when inspecting a machine (`3s`), runs at your chosen cadence in the overview (`5s`), and slows down quietly in the background when the popover is closed.
-- **Built-in self-updater** — checks GitHub Releases automatically, verifies SHA-256 + Developer ID signature, and updates &amp; relaunches in place.
+  - **Battery %** &amp; charging state (gracefully shows `AC` on desktops, Mac Studios, and Linux servers)
+- **Pop-out Activity Monitor window** — native sortable macOS `Table` with:
+  - **Grouped** (`node ×4`, `swift-frontend ×3`) or **All PIDs** view toggle
+  - Live **process / PID filter**
+  - **Stop (`SIGTERM`) &amp; Force Quit (`SIGKILL`)** remote processes (individually or by group) with confirmation
+  - One-click **Open SSH in Terminal**
+- **Batch `~/.ssh/config` importer** — recursively parses `~/.ssh/config` and `Include` directives (OrbStack, Colima, `config.d/*`, etc.), reusing your existing `ssh-agent`, keys, and `ProxyJump` config.
+- **Built-in verified self-updater** — checks GitHub Releases automatically, validates SHA-256 + Developer ID signature, and swaps &amp; relaunches in place.
 
 ## Build From Source
 

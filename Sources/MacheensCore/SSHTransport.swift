@@ -17,6 +17,12 @@ public protocol TelemetryClient: Sendable {
         previousCPUSample: CPUSample?
     ) async throws -> ProbeResult
 
+    func sendSignal(
+        _ signal: ProcessSignal,
+        toPIDs pids: [Int],
+        on config: MachineConfig
+    ) async throws
+
     func closeConnection(for config: MachineConfig) async
 }
 
@@ -109,6 +115,29 @@ public final class SSHMultiplexClient: TelemetryClient, @unchecked Sendable {
             previousCPUSample: previousCPUSample
         )
         return ProbeResult(telemetry: parsed.telemetry, cpuSample: parsed.cpuSample)
+    }
+
+    public func sendSignal(
+        _ signal: ProcessSignal,
+        toPIDs pids: [Int],
+        on config: MachineConfig
+    ) async throws {
+        let safePIDs = Array(Set(pids.filter { $0 > 1 })).sorted()
+        guard !safePIDs.isEmpty else {
+            throw SSHClientError.commandFailed("refused to signal system PID")
+        }
+        let pidArgs = safePIDs.map(String.init).joined(separator: " ")
+        let remoteCommand = "kill -\(signal.rawValue) \(pidArgs)"
+        let args = buildSSHArguments(for: config, remoteCommand: remoteCommand)
+        let output = try await runProcess(
+            executable: sshExecutable,
+            arguments: args,
+            stdinData: nil,
+            timeout: timeoutSeconds
+        )
+        guard output.exitCode == 0 else {
+            throw SSHClientError.classify(stderr: output.stderr, exitCode: output.exitCode)
+        }
     }
 
     public func closeConnection(for config: MachineConfig) async {

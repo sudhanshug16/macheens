@@ -189,6 +189,20 @@ public final class FleetStore {
         }
     }
 
+    public func stopProcesses(
+        pids: [Int],
+        signal: ProcessSignal,
+        on machineID: UUID
+    ) async throws {
+        guard let state = state(for: machineID) else {
+            throw SSHClientError.commandFailed("machine not found")
+        }
+        try await client.sendSignal(signal, toPIDs: pids, on: state.config)
+        // Brief pause so the remote OS reaps the terminated process before we refresh
+        try? await Task.sleep(for: .milliseconds(300))
+        await pollOnce(machineID: machineID)
+    }
+
     public func pollOnce(machineID: UUID) async {
         guard let idx = machines.firstIndex(where: { $0.id == machineID }) else { return }
         let config = machines[idx].config

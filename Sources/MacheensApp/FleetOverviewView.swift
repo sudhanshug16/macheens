@@ -157,9 +157,9 @@ struct MenuTelemetryCardView: View {
                     powerRow(telemetry.power)
                 }
 
-                // Compact Top 4 Processes preview right in the menu card
-                let topProcs = telemetry.sortedProcesses(by: .cpu, limit: 4)
-                if !topProcs.isEmpty {
+                // Compact Top 4 Grouped Processes preview right in the menu card
+                let topGroups = Array(ProcessGroup.group(telemetry.processes).prefix(4))
+                if !topGroups.isEmpty {
                     Divider()
                         .opacity(0.5)
 
@@ -177,20 +177,27 @@ struct MenuTelemetryCardView: View {
                             .foregroundStyle(Color.accentColor)
                         }
 
-                        ForEach(topProcs) { proc in
+                        ForEach(topGroups) { group in
                             HStack(spacing: 6) {
-                                Text(proc.name)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack(spacing: 4) {
+                                    Text(group.name)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    if group.count > 1 {
+                                        Text("×\(group.count)")
+                                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
-                                Text(proc.formattedCPU)
-                                    .font(.system(size: 11, weight: proc.cpuPercent >= 20 ? .semibold : .regular, design: .monospaced))
-                                    .foregroundStyle(proc.cpuPercent >= 20 ? Color.orange : Color.primary)
+                                Text(group.formattedCPU)
+                                    .font(.system(size: 11, weight: group.totalCPUPercent >= 20 ? .semibold : .regular, design: .monospaced))
+                                    .foregroundStyle(group.totalCPUPercent >= 20 ? Color.orange : Color.primary)
                                     .frame(width: 48, alignment: .trailing)
 
-                                Text(proc.formattedMemory)
+                                Text(group.formattedMemory)
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 54, alignment: .trailing)
