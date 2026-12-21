@@ -165,6 +165,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var selectedMonitorItem: NSMenuItem?
     private var selectedEditItem: NSMenuItem?
     private var isMenuOpen = false
+    private var needsButtonUpdateAfterClose = false
+    private var lastRenderedButtonSymbol: String?
+    private var lastRenderedButtonTitle: String?
 
     init(store: FleetStore, updater: UpdateService, windowManager: WindowManager) {
         self.store = store
@@ -208,10 +211,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.statusItem.menu = menu
 
         updateStatusButton()
-        observeState()
+        observeStore()
+        observeSelection()
     }
 
-    private func observeState() {
+    private func observeStore() {
         withObservationTracking {
             _ = store.onlineCount
             _ = store.totalCount
@@ -219,18 +223,32 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             _ = store.hasOfflineMachine
             _ = store.peakCPUPercent
             _ = store.preferences.menuBarStyle
-            _ = store.machines
-            _ = selection.selectedMachineID
             _ = updater.status
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.updateStatusButton()
+                // Never mutate NSStatusItem or NSMenu layout while the menu/submenu is open;
+                // AppKit redraws and flashes open submenus when status bar or menu geometry changes.
                 if self.isMenuOpen {
-                    self.resizeCardView()
+                    self.needsButtonUpdateAfterClose = true
+                } else {
+                    self.updateStatusButton()
+                }
+                self.observeStore()
+            }
+        }
+    }
+
+    private func observeSelection() {
+        withObservationTracking {
+            _ = selection.selectedMachineID
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.isMenuOpen {
                     self.updateSelectedActionTitles()
                 }
-                self.observeState()
+                self.observeSelection()
             }
         }
     }
@@ -242,10 +260,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             ? "exclamationmark.triangle"
             : "server.rack"
 
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "macheens") {
-            img.isTemplate = true
-            button.image = img
-            button.imagePosition = .imageLeading
+        if symbolName != lastRenderedButtonSymbol {
+            if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "macheens") {
+                img.isTemplate = true
+                button.image = img
+                button.imagePosition = .imageLeading
+                lastRenderedButtonSymbol = symbolName
+            }
         }
 
         let titleText: String
@@ -266,12 +287,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             }
         }
 
-        button.attributedTitle = NSAttributedString(
-            string: titleText,
-            attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-            ]
-        )
+        if titleText != lastRenderedButtonTitle {
+            button.attributedTitle = NSAttributedString(
+                string: titleText,
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                ]
+            )
+            lastRenderedButtonTitle = titleText
+        }
     }
 
     private func resizeCardView() {
@@ -299,6 +323,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         isMenuOpen = false
+        if needsButtonUpdateAfterClose {
+            needsButtonUpdateAfterClose = false
+            updateStatusButton()
+        }
     }
 
     private func rebuildMenu() {
@@ -434,8 +462,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func updateSelectedActionTitles() {
         guard let selected = selectedMachine else { return }
-        selectedMonitorItem?.title = "Open \(selected.config.name) Monitor…"
-        selectedEditItem?.title = "Edit \(selected.config.name)…"
+        let monitorTitle = "Open \(selected.config.name) Monitor…"
+        let editTitle = "Edit \(selected.config.name)…"
+        if selectedMonitorItem?.title != monitorTitle {
+            selectedMonitorItem?.title = monitorTitle
+        }
+        if selectedEditItem?.title != editTitle {
+            selectedEditItem?.title = editTitle
+        }
     }
 
     private var selectedMachine: MachineState? {

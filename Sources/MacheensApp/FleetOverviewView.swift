@@ -34,6 +34,7 @@ struct MenuTelemetryCardView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(width: 344, alignment: .leading)
+        .transaction { $0.animation = nil }
     }
 
     // MARK: - Empty State
