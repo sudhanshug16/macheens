@@ -3,8 +3,8 @@ import SwiftUI
 
 struct SSHConfigImportView: View {
     let store: FleetStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
+    let onClose: () -> Void
+    let onAddManual: () -> Void
 
     @State private var hosts: [SSHConfigHost] = []
     @State private var selectedAliases: Set<String> = []
@@ -35,7 +35,8 @@ struct SSHConfigImportView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        NavigationStack {
+            VStack(spacing: 0) {
             if hosts.isEmpty {
                 ContentUnavailableView {
                     Label("No SSH Hosts Found", systemImage: "doc.text.magnifyingglass")
@@ -45,10 +46,7 @@ struct SSHConfigImportView: View {
                     Button("Reload") {
                         reloadHosts()
                     }
-                    Button("Add Host Manually…") {
-                        openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: nil))
-                        AppWindowActivator.bringToFront()
-                    }
+                    Button("Add Host Manually…", action: onAddManual)
                     .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,9 +112,7 @@ struct SSHConfigImportView: View {
 
                 Spacer()
 
-                Button("Cancel") {
-                    dismiss()
-                }
+                Button("Cancel", action: onClose)
                 .keyboardShortcut(.cancelAction)
 
                 let count = selectedAliases.count
@@ -152,6 +148,7 @@ struct SSHConfigImportView: View {
         .onAppear {
             reloadHosts()
         }
+        }
     }
 
     private func isAlreadyAdded(_ host: SSHConfigHost) -> Bool {
@@ -184,6 +181,6 @@ struct SSHConfigImportView: View {
                 )
             }
         store.addMachines(toAdd)
-        dismiss()
+        onClose()
     }
 }

@@ -4,9 +4,8 @@ import SwiftUI
 struct AddMachineView: View {
     let store: FleetStore
     let editingID: UUID?
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
+    let onClose: () -> Void
+    let onOpenImport: () -> Void
 
     @State private var sshTarget: String = ""
     @State private var displayName: String = ""
@@ -94,22 +93,17 @@ struct AddMachineView: View {
 
             HStack {
                 if editingConfig == nil {
-                    Button("Import from ~/.ssh/config…") {
-                        openWindow(id: "import-ssh")
-                        AppWindowActivator.bringToFront()
-                    }
+                    Button("Import from ~/.ssh/config…", action: onOpenImport)
                 } else if let editing = editingConfig {
                     Button("Remove Machine", role: .destructive) {
                         store.removeMachine(id: editing.id)
-                        dismiss()
+                        onClose()
                     }
                 }
 
                 Spacer()
 
-                Button("Cancel") {
-                    dismiss()
-                }
+                Button("Cancel", action: onClose)
                 .keyboardShortcut(.cancelAction)
 
                 Button(editingConfig == nil ? "Add Machine" : "Save") {
@@ -179,7 +173,7 @@ struct AddMachineView: View {
         } else {
             store.addMachine(cfg)
         }
-        dismiss()
+        onClose()
     }
 
     private func inferName(from target: String) -> String {

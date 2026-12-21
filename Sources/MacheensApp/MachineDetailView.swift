@@ -5,8 +5,8 @@ import SwiftUI
 struct MachineDetailWindowView: View {
     let store: FleetStore
     let machineID: UUID
+    let onOpenEdit: (UUID) -> Void
 
-    @Environment(\.openWindow) private var openWindow
     @State private var searchText: String = ""
     @State private var sortOrder: [KeyPathComparator<ProcessSnapshot>] = [
         .init(\.cpuPercent, order: .reverse)
@@ -18,7 +18,8 @@ struct MachineDetailWindowView: View {
     }
 
     var body: some View {
-        Group {
+        NavigationStack {
+            Group {
             if let machine {
                 TimelineView(.periodic(from: .now, by: 1.0)) { context in
                     VStack(spacing: 0) {
@@ -57,8 +58,7 @@ struct MachineDetailWindowView: View {
                         .help("Refresh telemetry now")
 
                         Button {
-                            openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: machine.id))
-                            AppWindowActivator.bringToFront()
+                            onOpenEdit(machine.id)
                         } label: {
                             Label("Edit", systemImage: "slider.horizontal.3")
                         }
@@ -85,6 +85,7 @@ struct MachineDetailWindowView: View {
         }
         .onDisappear {
             store.unregisterDetailWindow(machineID: machineID)
+        }
         }
     }
 

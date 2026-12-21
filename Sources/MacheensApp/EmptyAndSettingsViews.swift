@@ -5,8 +5,10 @@ import SwiftUI
 struct SettingsWindowView: View {
     let store: FleetStore
     let updater: UpdateService
+    let onOpenMonitor: (UUID) -> Void
+    let onOpenEdit: (UUID?) -> Void
+    let onOpenImport: () -> Void
 
-    @Environment(\.openWindow) private var openWindow
     @State private var launchAtLogin: Bool = false
     @State private var menuBarStyle: MenuBarStyle = .onlineCount
     @State private var defaultPoll: Int = 5
@@ -89,26 +91,20 @@ struct SettingsWindowView: View {
                             }
                             Spacer()
                             Button("Monitor") {
-                                openWindow(id: "machine-detail", value: machine.id)
-                                AppWindowActivator.bringToFront()
+                                onOpenMonitor(machine.id)
                             }
                             Button("Edit") {
-                                openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: machine.id))
-                                AppWindowActivator.bringToFront()
+                                onOpenEdit(machine.id)
                             }
                         }
                     }
                 }
 
                 HStack {
-                    Button("Import from ~/.ssh/config…") {
-                        openWindow(id: "import-ssh")
-                        AppWindowActivator.bringToFront()
-                    }
+                    Button("Import from ~/.ssh/config…", action: onOpenImport)
                     Spacer()
                     Button("Add Machine…") {
-                        openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: nil))
-                        AppWindowActivator.bringToFront()
+                        onOpenEdit(nil)
                     }
                 }
             } header: {
