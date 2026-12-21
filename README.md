@@ -31,4 +31,4 @@ Outputs `dist/macheens.app`, `dist/macheens-v0.1.0-macos.zip`, `dist/macheens-v0
 
 ## Automated Releases
 
-Every push to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs `swift test`, builds a universal macOS release (`v<VERSION>.<run_number>`), and publishes a GitHub Release with `.dmg`, `.zip`, and `SHA256SUMS.txt` attached.
+Every push to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs `swift test`, builds a universal (`arm64` + `x86_64`) macOS release (`v<VERSION>.<run_number>`), signs both `.app` and `.dmg` with Developer ID + Hardened Runtime, notarizes and staples them with Apple Notary Service, and publishes a GitHub Release with `.dmg`, `.zip`, and `SHA256SUMS.txt` attached.

@@ -10,6 +10,12 @@ BUILD_NUMBER="1"
 DIST_DIR="$ROOT_DIR/dist"
 UNIVERSAL=false
 
+SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:-}"
+KEYCHAIN_PATH="${APPLE_KEYCHAIN_PATH:-}"
+NOTARIZE_KEY="${ASC_API_KEY_PATH:-}"
+NOTARIZE_KEY_ID="${ASC_KEY_ID:-}"
+NOTARIZE_ISSUER="${ASC_ISSUER_ID:-}"
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
@@ -28,12 +34,49 @@ while [[ $# -gt 0 ]]; do
       UNIVERSAL=true
       shift
       ;;
+    --sign-identity)
+      SIGN_IDENTITY="$2"
+      shift 2
+      ;;
+    --keychain)
+      KEYCHAIN_PATH="$2"
+      shift 2
+      ;;
+    --notarize-key)
+      NOTARIZE_KEY="$2"
+      shift 2
+      ;;
+    --notarize-key-id)
+      NOTARIZE_KEY_ID="$2"
+      shift 2
+      ;;
+    --notarize-issuer)
+      NOTARIZE_ISSUER="$2"
+      shift 2
+      ;;
     *)
       echo "Unknown option: $1" >&2
       exit 1
       ;;
   esac
 done
+
+NOTARIZE_ENABLED=false
+if [[ -n "$NOTARIZE_KEY" || -n "$NOTARIZE_KEY_ID" || -n "$NOTARIZE_ISSUER" ]]; then
+  if [[ -z "$SIGN_IDENTITY" || "$SIGN_IDENTITY" == "-" ]]; then
+    echo "Error: notarization requires a Developer ID --sign-identity." >&2
+    exit 1
+  fi
+  if [[ -z "$NOTARIZE_KEY" || -z "$NOTARIZE_KEY_ID" || -z "$NOTARIZE_ISSUER" ]]; then
+    echo "Error: --notarize-key, --notarize-key-id, and --notarize-issuer must all be provided together." >&2
+    exit 1
+  fi
+  if [[ ! -f "$NOTARIZE_KEY" ]]; then
+    echo "Error: notarization API key file not found at $NOTARIZE_KEY" >&2
+    exit 1
+  fi
+  NOTARIZE_ENABLED=true
+fi
 
 mkdir -p "$DIST_DIR"
 
@@ -105,8 +148,44 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> Ad-hoc code signing ${APP_BUNDLE}..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+KEYCHAIN_ARGS=()
+if [[ -n "$KEYCHAIN_PATH" ]]; then
+  KEYCHAIN_ARGS+=(--keychain "$KEYCHAIN_PATH")
+fi
+
+if [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
+  echo "==> Signing ${APP_BUNDLE} with Developer ID (Hardened Runtime, no App Sandbox)..."
+  codesign \
+    --force \
+    --deep \
+    --options runtime \
+    --timestamp \
+    ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
+    --sign "$SIGN_IDENTITY" \
+    "$APP_BUNDLE"
+
+  echo "==> Verifying app signature..."
+  codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+
+  if [[ "$NOTARIZE_ENABLED" == true ]]; then
+    APP_NOTARIZE_ZIP="$TMP_DIR/${APP_NAME}-notarize.zip"
+    echo "==> Submitting ${APP_BUNDLE} for notarization..."
+    ditto -c -k --keepParent "$APP_BUNDLE" "$APP_NOTARIZE_ZIP"
+    xcrun notarytool submit "$APP_NOTARIZE_ZIP" \
+      --key "$NOTARIZE_KEY" \
+      --key-id "$NOTARIZE_KEY_ID" \
+      --issuer "$NOTARIZE_ISSUER" \
+      --wait
+
+    echo "==> Stapling and validating ${APP_BUNDLE}..."
+    xcrun stapler staple "$APP_BUNDLE"
+    xcrun stapler validate "$APP_BUNDLE"
+    spctl --assess --type exec --verbose "$APP_BUNDLE"
+  fi
+else
+  echo "==> Ad-hoc code signing ${APP_BUNDLE} (local fallback)..."
+  codesign --force --deep --sign - "$APP_BUNDLE"
+fi
 
 ZIP_PATH="$DIST_DIR/${APP_NAME}-v${VERSION}-macos.zip"
 DMG_PATH="$DIST_DIR/${APP_NAME}-v${VERSION}-macos.dmg"
@@ -126,6 +205,31 @@ hdiutil create \
   -ov \
   -format UDZO \
   "$DMG_PATH"
+
+if [[ -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != "-" ]]; then
+  echo "==> Signing ${DMG_PATH} with Developer ID..."
+  codesign \
+    --force \
+    --timestamp \
+    ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
+    --sign "$SIGN_IDENTITY" \
+    "$DMG_PATH"
+
+  codesign --verify --verbose=2 "$DMG_PATH"
+
+  if [[ "$NOTARIZE_ENABLED" == true ]]; then
+    echo "==> Submitting ${DMG_PATH} for notarization..."
+    xcrun notarytool submit "$DMG_PATH" \
+      --key "$NOTARIZE_KEY" \
+      --key-id "$NOTARIZE_KEY_ID" \
+      --issuer "$NOTARIZE_ISSUER" \
+      --wait
+
+    echo "==> Stapling and validating ${DMG_PATH}..."
+    xcrun stapler staple "$DMG_PATH"
+    xcrun stapler validate "$DMG_PATH"
+  fi
+fi
 
 echo "==> Generating SHA256SUMS.txt..."
 (
