@@ -22,6 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let args = CommandLine.arguments
+        if let flagIdx = args.firstIndex(of: "--render-screenshots"), flagIdx + 1 < args.count {
+            let outputDir = URL(fileURLWithPath: args[flagIdx + 1], isDirectory: true)
+            ScreenshotCapture.run(outputDirectory: outputDir)
+            return
+        }
+
         NSApp.setActivationPolicy(.accessory)
 
         let fleetStore = FleetStore()

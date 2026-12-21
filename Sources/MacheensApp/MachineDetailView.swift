@@ -375,15 +375,24 @@ struct MachineDetailWindowView: View {
             }
 
             HStack {
-                Label(
-                    machine.status.isOnline
-                        ? "Live · updated \(RelativeTimeFormatter.shortElapsed(since: telemetry.collectedAt, now: now)) · \(telemetry.latencyMs)ms SSH"
-                        : "Reconnecting…",
-                    systemImage: machine.status.isOnline ? "circle.fill" : "exclamationmark.triangle"
-                )
-                .font(.caption)
-                .foregroundStyle(machine.status.isOnline ? Color.secondary : Color.orange)
-                .symbolRenderingMode(.hierarchical)
+                HStack(spacing: 6) {
+                    if machine.status.isOnline {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 7, height: 7)
+                    } else {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Text(
+                        machine.status.isOnline
+                            ? "Live · updated \(RelativeTimeFormatter.shortElapsed(since: telemetry.collectedAt, now: now)) · \(telemetry.latencyMs)ms SSH"
+                            : "Reconnecting…"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(machine.status.isOnline ? Color.secondary : Color.orange)
+                }
 
                 Spacer()
 

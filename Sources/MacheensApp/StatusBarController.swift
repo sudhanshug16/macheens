@@ -118,6 +118,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
         rootView: Content
     ) -> NSWindow {
         let controller = NSHostingController(rootView: rootView)
+        // Prevent NSHostingController from shrinking NSWindow to NavigationStack's tiny minimum intrinsic size
+        controller.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -127,6 +129,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.title = title
         window.minSize = minSize
         window.contentViewController = controller
+        window.setContentSize(size)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
