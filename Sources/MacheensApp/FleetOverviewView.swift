@@ -2,432 +2,266 @@ import AppKit
 import MacheensCore
 import SwiftUI
 
-struct FleetOverviewView: View {
+struct NativeMenuBarContent: View {
     let store: FleetStore
-    let onSelectMachine: (UUID) -> Void
-    let onAddMachine: () -> Void
-    let onImportSSHConfig: () -> Void
-    let onEditMachine: (MachineConfig) -> Void
-    let onOpenSettings: () -> Void
+    let updater: UpdateService
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0)) { context in
-            VStack(spacing: 0) {
-                header
-                columnHeader
-                rowsList(now: context.date)
-                footer(now: context.date)
+        // Optional update banner item right at the top when a new release is ready
+        if let release = updater.status.availableRelease {
+            Button {
+                Task { await updater.installAvailableUpdate() }
+            } label: {
+                Label(updateButtonTitle(for: release), systemImage: "arrow.down.circle.fill")
             }
+            .disabled(updater.status.isBusy)
+
+            Divider()
         }
-    }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 9) {
-                Text("macheens")
-                    .font(Theme.sans(14, weight: .semibold))
-                    .tracking(-0.3)
-                    .foregroundStyle(Theme.inkPrimary)
-
-                liveBadge
+        // Fleet status summary header
+        if store.machines.isEmpty {
+            Text("macheens — No machines configured")
+            Divider()
+            Button {
+                openWindow(id: "import-ssh")
+                AppWindowActivator.bringToFront()
+            } label: {
+                Label("Import from ~/.ssh/config…", systemImage: "square.and.arrow.down")
             }
 
-            Spacer()
+            Button {
+                openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: nil))
+                AppWindowActivator.bringToFront()
+            } label: {
+                Label("Add Machine Manually…", systemImage: "plus")
+            }
+        } else {
+            Text(fleetSummaryHeader)
 
-            HStack(spacing: 6) {
-                HeaderIconButton(
-                    systemName: "arrow.clockwise",
-                    help: "Refresh all machines",
-                    isSpinning: store.isRefreshing
-                ) {
-                    store.refreshAll()
-                }
+            Divider()
 
-                HeaderIconButton(
-                    systemName: "square.and.arrow.down",
-                    help: "Import from ~/.ssh/config"
-                ) {
-                    onImportSSHConfig()
-                }
+            ForEach(store.machines) { machine in
+                machineSubmenu(machine)
+            }
 
-                HeaderIconButton(
-                    systemName: "plus",
-                    help: "Add SSH machine"
-                ) {
-                    onAddMachine()
+            Divider()
+
+            Button {
+                store.refreshAll()
+            } label: {
+                Label("Refresh All", systemImage: "arrow.clockwise")
+            }
+            .keyboardShortcut("r")
+
+            Button {
+                openWindow(id: "import-ssh")
+                AppWindowActivator.bringToFront()
+            } label: {
+                Label("Import from ~/.ssh/config…", systemImage: "square.and.arrow.down")
+            }
+
+            Button {
+                openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: nil))
+                AppWindowActivator.bringToFront()
+            } label: {
+                Label("Add Machine…", systemImage: "plus")
+            }
+            .keyboardShortcut("n")
+        }
+
+        Divider()
+
+        Button {
+            openWindow(id: "settings")
+            AppWindowActivator.bringToFront()
+        } label: {
+            Label("Settings…", systemImage: "gearshape")
+        }
+        .keyboardShortcut(",")
+
+        Button {
+            Task {
+                await updater.checkForUpdates(userInitiated: true)
+                if updater.status.availableRelease == nil {
+                    openWindow(id: "settings")
+                    AppWindowActivator.bringToFront()
                 }
             }
+        } label: {
+            Label(checkUpdatesTitle, systemImage: "arrow.triangle.2.circlepath")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(Theme.surfaceElevated)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.border).frame(height: 1)
+        .disabled(updater.status.isBusy)
+
+        Divider()
+
+        Button("Quit macheens") {
+            NSApplication.shared.terminate(nil)
+        }
+        .keyboardShortcut("q")
+    }
+
+    private var fleetSummaryHeader: String {
+        let base = "macheens · \(store.onlineCount) of \(store.totalCount) online"
+        if let lastPoll = store.lastPollAt {
+            return "\(base) · \(RelativeTimeFormatter.shortElapsed(since: lastPoll))"
+        }
+        return base
+    }
+
+    private func updateButtonTitle(for release: ReleaseInfo) -> String {
+        switch updater.status {
+        case .downloading: return "Downloading \(release.tagName)…"
+        case .verifying: return "Verifying \(release.tagName)…"
+        case .installing: return "Restarting with \(release.tagName)…"
+        default:
+            return updater.isRunningFromWritableAppBundle
+                ? "Update to \(release.tagName) & Relaunch"
+                : "Download \(release.tagName)…"
         }
     }
 
-    private var liveBadge: some View {
-        let interval = store.preferences.defaultPollIntervalSeconds
-        return HStack(spacing: 5) {
-            Circle()
-                .fill(store.onlineCount > 0 ? Theme.green : Theme.amber)
-                .frame(width: 6, height: 6)
-            Text("LIVE · \(interval)S")
-                .font(Theme.mono(10, weight: .medium))
-                .tracking(0.3)
-                .foregroundStyle(store.onlineCount > 0 ? Theme.greenText : Theme.amberText)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(store.onlineCount > 0 ? Theme.greenBg : Theme.amberBg)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(store.onlineCount > 0 ? Theme.greenBorder : Theme.amberBorder, lineWidth: 1)
-        )
-    }
-
-    private var columnHeader: some View {
-        HStack(spacing: 8) {
-            Text("MACHINE")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("CPU")
-                .frame(width: 54, alignment: .trailing)
-            Text("RAM")
-                .frame(width: 54, alignment: .trailing)
-            Text("PWR")
-                .frame(width: 48, alignment: .trailing)
-            Spacer().frame(width: 12)
-        }
-        .font(Theme.mono(10, weight: .medium))
-        .tracking(0.6)
-        .foregroundStyle(Theme.inkLabel)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(Theme.surfaceSubbar)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.border).frame(height: 1)
+    private var checkUpdatesTitle: String {
+        switch updater.status {
+        case .checking: return "Checking for Updates…"
+        case .available(let info): return "Update Ready (\(info.tagName))"
+        default: return "Check for Updates…"
         }
     }
 
-    private func rowsList(now: Date) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(store.machines) { machine in
-                    FleetMachineRow(
-                        machine: machine,
-                        isElevated: machine.isElevated(
-                            cpuThreshold: store.preferences.highCPUThreshold,
-                            ramThreshold: store.preferences.highRAMThreshold
-                        ),
-                        now: now,
-                        onSelect: { onSelectMachine(machine.id) },
-                        onRetry: { store.refresh(machineID: machine.id) }
-                    )
-                    .contextMenu {
-                        Button("Open Monitor Window") {
-                            onSelectMachine(machine.id)
-                        }
-                        Button("Open SSH in Terminal") {
-                            TerminalLauncher.openSSH(for: machine.config)
-                        }
-                        Button("Refresh Now") {
-                            store.refresh(machineID: machine.id)
-                        }
-                        Divider()
-                        Button("Edit Machine…") {
-                            onEditMachine(machine.config)
-                        }
-                        Button("Remove", role: .destructive) {
-                            store.removeMachine(id: machine.id)
+    private func machineSubmenu(_ machine: MachineState) -> some View {
+        Menu {
+            Button {
+                openWindow(id: "machine-detail", value: machine.id)
+                AppWindowActivator.bringToFront()
+            } label: {
+                Label("Open Monitor Window…", systemImage: "macwindow")
+            }
+
+            Button {
+                TerminalLauncher.openSSH(for: machine.config)
+            } label: {
+                Label("Open SSH in Terminal", systemImage: "terminal")
+            }
+
+            Divider()
+
+            if let telemetry = machine.telemetry, machine.status.isOnline {
+                Text(metaLine(machine: machine, telemetry: telemetry))
+                Text(cpuLine(telemetry))
+                Text("RAM: \(Int(telemetry.memoryPercent.rounded()))% (\(telemetry.formattedMemorySummary))")
+                Text(powerLine(telemetry.power))
+
+                let topProcs = telemetry.sortedProcesses(by: .cpu, limit: 5)
+                if !topProcs.isEmpty {
+                    Divider()
+                    Text("Top Processes")
+                    ForEach(topProcs) { proc in
+                        Button {
+                            openWindow(id: "machine-detail", value: machine.id)
+                            AppWindowActivator.bringToFront()
+                        } label: {
+                            Text("\(proc.name) — \(proc.formattedCPU) CPU · \(proc.formattedMemory)")
                         }
                     }
                 }
-            }
-        }
-        .frame(maxHeight: 380)
-        .background(Theme.surface)
-    }
-
-    private func footer(now: Date) -> some View {
-        HStack {
-            HStack(spacing: 5) {
-                Text("\(store.onlineCount) of \(store.totalCount) online")
-                    .font(Theme.mono(10, weight: .medium))
-                    .foregroundStyle(Theme.inkSecondary)
-
-                if let lastPoll = store.lastPollAt {
-                    Text("·")
-                        .font(Theme.mono(10))
-                        .foregroundStyle(Theme.inkChevron)
-                    Text("updated \(RelativeTimeFormatter.shortElapsed(since: lastPoll, now: now))")
-                        .font(Theme.mono(10, weight: .regular))
-                        .foregroundStyle(Theme.inkMuted)
-                }
-            }
-
-            Spacer()
-
-            HStack(spacing: 12) {
-                Button("Settings") {
-                    onOpenSettings()
-                }
-                .buttonStyle(.plain)
-                .font(Theme.sans(11, weight: .medium))
-                .foregroundStyle(Theme.inkLabel)
-
-                Button("Quit") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .buttonStyle(.plain)
-                .font(Theme.sans(11, weight: .medium))
-                .foregroundStyle(Theme.inkLabel)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Theme.surfaceElevated)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.border).frame(height: 1)
-        }
-    }
-}
-
-private struct FleetMachineRow: View {
-    let machine: MachineState
-    let isElevated: Bool
-    let now: Date
-    let onSelect: () -> Void
-    let onRetry: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: onSelect) {
-            VStack(spacing: 5) {
-                topLine
-                bottomLine
-            }
-            .padding(.vertical, 10)
-            .padding(.leading, isElevated ? 12 : 14)
-            .padding(.trailing, 14)
-            .background(rowBackground)
-            .overlay(alignment: .leading) {
-                if isElevated {
-                    Rectangle()
-                        .fill(Theme.accent)
-                        .frame(width: 2)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Theme.borderSubtle)
-                    .frame(height: 1)
-            }
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-    }
-
-    private var rowBackground: Color {
-        if isElevated { return Theme.surfaceElevated }
-        if !machine.status.isOnline, case .reconnecting = machine.status {
-            return isHovering ? Theme.surfaceElevated : Theme.surfaceMutedRow
-        }
-        return isHovering ? Theme.surfaceElevated : Theme.surface
-    }
-
-    private var topLine: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                statusDot
-
-                Text(machine.config.name)
-                    .font(Theme.sans(13, weight: machine.status.isOnline ? .semibold : .medium))
-                    .foregroundStyle(machine.status.isOnline ? Theme.inkPrimary : Theme.inkLabel)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text((machine.telemetry?.os ?? .unknown).shortBadge)
-                    .font(Theme.mono(9, weight: .medium))
-                    .foregroundStyle(Theme.inkLabel)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1.5)
-                    .background(Theme.surfacePill)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let telemetry = machine.telemetry, machine.status.isOnline {
-                metricCell(
-                    percent: telemetry.cpuPercent,
-                    isHot: isElevated && telemetry.cpuPercent >= 75
-                )
-                metricCell(
-                    percent: telemetry.memoryPercent,
-                    isHot: isElevated && telemetry.memoryPercent >= 85
-                )
-                powerCell(telemetry.power)
             } else {
-                statusPill
-            }
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(isElevated ? Theme.inkLabel : Theme.inkChevron)
-                .frame(width: 12, alignment: .trailing)
-        }
-    }
-
-    @ViewBuilder
-    private var statusDot: some View {
-        switch machine.status {
-        case .online:
-            Circle()
-                .fill(isElevated ? Theme.accent : Theme.green)
-                .frame(width: 7, height: 7)
-        case .connecting:
-            Circle()
-                .stroke(Theme.inkChevron, lineWidth: 1.5)
-                .frame(width: 7, height: 7)
-        case .reconnecting, .error:
-            Circle()
-                .stroke(Theme.amber, lineWidth: 1.5)
-                .frame(width: 7, height: 7)
-        }
-    }
-
-    private func metricCell(percent: Double, isHot: Bool) -> some View {
-        let clamped = min(100.0, max(0.0, percent))
-        return VStack(alignment: .trailing, spacing: 3) {
-            Text("\(Int(clamped.rounded()))%")
-                .font(Theme.mono(12, weight: isHot ? .semibold : .medium))
-                .foregroundStyle(isHot ? Theme.accent : Theme.inkPrimary)
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Theme.barTrack)
-                    Capsule()
-                        .fill(isHot ? Theme.accent : Theme.barFillNeutral)
-                        .frame(width: max(2, geo.size.width * CGFloat(clamped / 100.0)))
+                Text(machine.lastError ?? "Connecting via SSH…")
+                if let seen = machine.lastSeenAt {
+                    Text("Last seen \(RelativeTimeFormatter.shortElapsed(since: seen))")
                 }
             }
-            .frame(width: 54, height: 3)
-        }
-        .frame(width: 54, alignment: .trailing)
-    }
 
-    private func powerCell(_ power: PowerState) -> some View {
-        HStack(spacing: 3) {
-            switch power {
-            case .acOnly:
-                Text("AC")
-                    .font(Theme.mono(11, weight: .medium))
-                    .foregroundStyle(Theme.inkMuted)
-            case .battery(let percent, let isCharging, _):
-                if isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.green)
-                    Text("\(percent)%")
-                        .font(Theme.mono(11, weight: .medium))
-                        .foregroundStyle(Theme.greenText)
-                } else {
-                    Image(systemName: percent <= 20 ? "battery.25percent" : "battery.75percent")
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(percent <= 20 ? Theme.accent : Theme.inkLabel)
-                    Text("\(percent)%")
-                        .font(Theme.mono(11, weight: .medium))
-                        .foregroundStyle(percent <= 20 ? Theme.accent : Theme.inkPrimary)
-                }
+            Divider()
+
+            Button {
+                store.refresh(machineID: machine.id)
+            } label: {
+                Label("Refresh Now", systemImage: "arrow.clockwise")
             }
+
+            Button {
+                openWindow(id: "edit-machine", value: MachineEditorRequest(machineID: machine.id))
+                AppWindowActivator.bringToFront()
+            } label: {
+                Label("Edit Machine…", systemImage: "pencil")
+            }
+
+            Button(role: .destructive) {
+                store.removeMachine(id: machine.id)
+            } label: {
+                Label("Remove Machine", systemImage: "trash")
+            }
+        } label: {
+            Label(machineRowTitle(machine), systemImage: machineStatusSymbol(machine))
         }
-        .frame(width: 48, alignment: .trailing)
     }
 
-    private var statusPill: some View {
-        let label: String
-        let fg: Color
-        let bg: Color
-        let border: Color
-
+    private func machineRowTitle(_ machine: MachineState) -> String {
+        if let telemetry = machine.telemetry, machine.status.isOnline {
+            let cpu = Int(telemetry.cpuPercent.rounded())
+            let ram = Int(telemetry.memoryPercent.rounded())
+            let pwr: String = {
+                switch telemetry.power {
+                case .acOnly:
+                    return "AC"
+                case .battery(let percent, let charging, _):
+                    return charging ? "⚡\(percent)%" : "🔋\(percent)%"
+                }
+            }()
+            return "\(machine.config.name)  ·  CPU \(cpu)%  RAM \(ram)%  \(pwr)"
+        }
         switch machine.status {
         case .connecting:
-            label = "CONNECTING"
-            fg = Theme.inkLabel
-            bg = Theme.surfacePill
-            border = Theme.border
+            return "\(machine.config.name)  ·  Connecting…"
         case .reconnecting, .error:
-            label = "RECONNECTING"
-            fg = Theme.amberText
-            bg = Theme.amberBg
-            border = Theme.amberBorder
+            return "\(machine.config.name)  ·  Offline"
         case .online:
-            label = "ONLINE"
-            fg = Theme.greenText
-            bg = Theme.greenBg
-            border = Theme.greenBorder
+            return machine.config.name
         }
-
-        return Text(label)
-            .font(Theme.mono(10, weight: .medium))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(bg)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(border, lineWidth: 1)
-            )
     }
 
-    private var bottomLine: some View {
-        HStack {
-            if let telemetry = machine.telemetry, machine.status.isOnline {
-                if let top = telemetry.topCPUProcess {
-                    Text("top · \(top.name) \(top.formattedCPU)")
-                        .font(Theme.mono(10, weight: isElevated ? .medium : .regular))
-                        .foregroundStyle(isElevated ? Theme.accentText : Theme.inkLabel)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                } else {
-                    Text(machine.config.sshTarget)
-                        .font(Theme.mono(10))
-                        .foregroundStyle(Theme.inkMuted)
-                }
-
-                Spacer()
-
-                Text("\(telemetry.latencyMs)ms")
-                    .font(Theme.mono(10))
-                    .foregroundStyle(Theme.inkMuted)
-            } else {
-                let errText = machine.lastError ?? "connecting via ssh…"
-                let seenText: String = {
-                    if let seen = machine.lastSeenAt {
-                        return " · last seen \(RelativeTimeFormatter.shortElapsed(since: seen, now: now))"
-                    }
-                    return ""
-                }()
-                Text("\(errText)\(seenText)")
-                    .font(Theme.mono(10))
-                    .foregroundStyle(Theme.inkMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer()
-
-                Button("retry") {
-                    onRetry()
-                }
-                .buttonStyle(.plain)
-                .font(Theme.mono(10, weight: .medium))
-                .foregroundStyle(Theme.amberText)
+    private func machineStatusSymbol(_ machine: MachineState) -> String {
+        switch machine.status {
+        case .online:
+            if machine.isElevated(
+                cpuThreshold: store.preferences.highCPUThreshold,
+                ramThreshold: store.preferences.highRAMThreshold
+            ) {
+                return "flame.fill"
             }
+            return machine.telemetry?.os == .macOS ? "laptopcomputer" : "server.rack"
+        case .connecting:
+            return "ellipsis.circle"
+        case .reconnecting, .error:
+            return "exclamationmark.triangle"
         }
-        .padding(.leading, 13)
-        .padding(.trailing, 20)
+    }
+
+    private func metaLine(machine: MachineState, telemetry: MachineTelemetry) -> String {
+        var parts = [telemetry.osVersion, "\(telemetry.latencyMs)ms"]
+        if let up = telemetry.uptime {
+            parts.append("up \(up)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func cpuLine(_ telemetry: MachineTelemetry) -> String {
+        var extra: [String] = []
+        if let load = telemetry.loadAverage { extra.append("load \(load)") }
+        if let cores = telemetry.coreCount { extra.append("\(cores)c") }
+        let suffix = extra.isEmpty ? "" : " (\(extra.joined(separator: " · ")))"
+        return "CPU: \(Int(telemetry.cpuPercent.rounded()))%\(suffix)"
+    }
+
+    private func powerLine(_ power: PowerState) -> String {
+        switch power {
+        case .acOnly:
+            return "Power: AC (Desktop / Server)"
+        case .battery(let percent, let charging, let remaining):
+            let detail = remaining ?? (charging ? "charging" : "on battery")
+            return "Battery: \(percent)% (\(detail))"
+        }
     }
 }

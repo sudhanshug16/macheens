@@ -238,14 +238,10 @@ public final class FleetStore {
     private func nextPollDelay(for machineID: UUID) -> Int {
         guard let state = state(for: machineID) else { return 5 }
         let base = max(2, state.config.pollIntervalSeconds)
-        if openDetailWindowIDs.contains(machineID) || (isPopoverOpen && focusedMachineID == machineID) {
+        if openDetailWindowIDs.contains(machineID) {
             return min(base, 3)
         }
-        if isPopoverOpen {
-            return base
-        }
-        // Slow down cleanly in background when popover is closed
-        return min(30, max(12, base * 3))
+        return base
     }
 
     private func persist() {
