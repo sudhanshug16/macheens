@@ -292,6 +292,30 @@ final class MacheensCoreTests: XCTestCase {
         XCTAssertFalse(parsed.telemetry.processes.isEmpty)
     }
 
+    // MARK: - Temperature
+
+    private func temperature(_ lines: String...) throws -> Double? {
+        let output = (["===META===", "OS=Linux", "===TEMP==="] + lines).joined(separator: "\n")
+        return try TelemetryParser.parse(rawOutput: output, latencyMs: 1).telemetry.temperatureCelsius
+    }
+
+    func testTemperaturePicksHottestCPUSensor() throws {
+        XCTAssertEqual(try temperature("HID|PMU tdie1||42500", "HID|PMU tdie2||47250", "HID|PMU tdie3||0"), 47.25)
+        XCTAssertEqual(try temperature("HWMON|coretemp|Core 0|51000", "ZONE|acpitz||88000"), 51)
+        XCTAssertEqual(try temperature("ZONE|cpu-thermal||48312", "ZONE|acpitz||60000"), 48.312)
+        XCTAssertEqual(try temperature("ZONE|acpitz||27800"), 27.8)
+    }
+
+    func testTemperatureIgnoresOffsetTctlWhenTdieExists() throws {
+        XCTAssertEqual(try temperature("HWMON|k10temp|Tctl|77000", "HWMON|k10temp|Tdie|50000"), 50)
+        XCTAssertEqual(try temperature("HWMON|k10temp|Tctl|62000"), 62)
+    }
+
+    func testTemperatureMissingOrInvalidIsNil() throws {
+        XCTAssertNil(try temperature())
+        XCTAssertNil(try temperature("HWMON|coretemp|Core 0|-128000", "ZONE|cpu-thermal||garbage"))
+    }
+
     // MARK: - Recursive SSH Config Includes
 
     func testSSHConfigParserFollowsIncludesAndGlobs() throws {

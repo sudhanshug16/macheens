@@ -154,6 +154,8 @@ public struct MachineTelemetry: Codable, Sendable, Equatable {
     public let memoryUsedBytes: UInt64
     public let memoryTotalBytes: UInt64
     public let power: PowerState
+    /// Hottest CPU/SoC sensor, or `nil` when the machine doesn't expose one.
+    public let temperatureCelsius: Double?
     public let processes: [ProcessSnapshot]
     public let latencyMs: Int
     public let collectedAt: Date
@@ -168,6 +170,7 @@ public struct MachineTelemetry: Codable, Sendable, Equatable {
         memoryUsedBytes: UInt64,
         memoryTotalBytes: UInt64,
         power: PowerState,
+        temperatureCelsius: Double? = nil,
         processes: [ProcessSnapshot],
         latencyMs: Int,
         collectedAt: Date = Date()
@@ -181,6 +184,7 @@ public struct MachineTelemetry: Codable, Sendable, Equatable {
         self.memoryUsedBytes = memoryUsedBytes
         self.memoryTotalBytes = memoryTotalBytes
         self.power = power
+        self.temperatureCelsius = temperatureCelsius
         self.processes = processes
         self.latencyMs = latencyMs
         self.collectedAt = collectedAt
@@ -189,6 +193,16 @@ public struct MachineTelemetry: Codable, Sendable, Equatable {
     public var memoryPercent: Double {
         guard memoryTotalBytes > 0 else { return 0 }
         return min(100.0, max(0.0, (Double(memoryUsedBytes) / Double(memoryTotalBytes)) * 100.0))
+    }
+
+    public static let hotTemperatureCelsius = 90.0
+
+    public var isHot: Bool {
+        (temperatureCelsius ?? 0) >= Self.hotTemperatureCelsius
+    }
+
+    public var formattedTemperature: String? {
+        temperatureCelsius.map { "\(Int($0.rounded()))°C" }
     }
 
     public var topCPUProcess: ProcessSnapshot? {
@@ -296,7 +310,7 @@ public struct MachineState: Identifiable, Sendable, Equatable {
 
     public func isElevated(cpuThreshold: Double = 75.0, ramThreshold: Double = 85.0) -> Bool {
         guard status.isOnline, let telemetry else { return false }
-        return telemetry.cpuPercent >= cpuThreshold || telemetry.memoryPercent >= ramThreshold
+        return telemetry.cpuPercent >= cpuThreshold || telemetry.memoryPercent >= ramThreshold || telemetry.isHot
     }
 }
 

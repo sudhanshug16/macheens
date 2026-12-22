@@ -39,6 +39,7 @@ Once installed, **macheens** checks GitHub Releases automatically and supports o
 - **Real-time SSH telemetry** — single-roundtrip polling over multiplexed OpenSSH (`ControlMaster`):
   - **CPU %** with a 20-bar sparkline history and load average (true `/proc/stat` delta on Linux, decaying `ps` load on macOS)
   - **RAM %** and used / total GB
+  - **Temperature** — hottest CPU sensor in °C, with no sudo or remote install (Linux `hwmon` / thermal zones, Apple Silicon die sensors; Intel Macs and most VMs show `—`)
   - **Battery %** &amp; charging state (gracefully shows `AC` on desktops, Mac Studios, and Linux servers)
 - **Pop-out Activity Monitor window** — native sortable macOS `Table` with:
   - **Grouped** (`node ×4`, `swift-frontend ×3`) or **All PIDs** view toggle

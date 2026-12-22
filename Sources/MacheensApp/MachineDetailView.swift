@@ -331,6 +331,39 @@ struct MachineDetailWindowView: View {
 
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("Temp", systemImage: "thermometer.medium")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if telemetry.isHot {
+                                Text("HOT")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+
+                        Text(telemetry.formattedTemperature ?? "—")
+                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                telemetry.isHot ? .orange : (telemetry.temperatureCelsius == nil ? .secondary : .primary)
+                            )
+
+                        ProgressView(value: min(100, max(0, telemetry.temperatureCelsius ?? 0)), total: 100)
+                            .tint(telemetry.isHot ? .orange : .accentColor)
+                            .frame(height: 18)
+
+                        Text(telemetry.temperatureCelsius == nil ? "No sensor" : "Hottest CPU sensor")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
                         switch telemetry.power {
                         case .battery(let percent, let isCharging, let remaining):
                             Label("Battery", systemImage: isCharging ? "battery.100percent.bolt" : "battery.75percent")

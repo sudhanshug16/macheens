@@ -2,7 +2,7 @@ import Foundation
 
 public enum TelemetryProbe {
     /// Single-roundtrip POSIX shell probe that detects macOS vs Linux automatically
-    /// and prints structured telemetry for CPU, RAM, Battery/AC, and top processes.
+    /// and prints structured telemetry for CPU, RAM, Battery/AC, temperature, and top processes.
     public static let remoteScript: String = #"""
 LC_ALL=C
 export LC_ALL
@@ -22,6 +22,33 @@ if [ "$os" = "Darwin" ]; then
   vm_stat 2>/dev/null
   echo "===BATT==="
   pmset -g batt 2>/dev/null
+  echo "===TEMP==="
+  # Apple Silicon die sensors via the HID event system: no sudo or installed helper needed.
+  # stdin is detached because this script itself is piped to sh; alarm stops a stuck helper
+  # from failing the whole probe.
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
+    perl -e 'alarm 2; exec @ARGV' /usr/bin/osascript -l JavaScript -e '
+      ObjC.import("Foundation"); ObjC.import("IOKit");
+      ObjC.bindFunction("IOHIDEventSystemClientCreate", ["id", ["void*"]]);
+      ObjC.bindFunction("IOHIDEventSystemClientSetMatching", ["int", ["id", "id"]]);
+      ObjC.bindFunction("IOHIDEventSystemClientCopyServices", ["id", ["id"]]);
+      ObjC.bindFunction("IOHIDServiceClientCopyProperty", ["id", ["id", "id"]]);
+      ObjC.bindFunction("IOHIDServiceClientCopyEvent", ["id", ["id", "int64", "int", "int64"]]);
+      ObjC.bindFunction("IOHIDEventGetFloatValue", ["double", ["id", "int"]]);
+      var client = $.IOHIDEventSystemClientCreate(null);
+      $.IOHIDEventSystemClientSetMatching(client, $({PrimaryUsagePage: 0xff00, PrimaryUsage: 5}));
+      var services = $.IOHIDEventSystemClientCopyServices(client), out = [];
+      for (var i = 0; i < services.count; i++) {
+        var service = services.objectAtIndex(i);
+        var name = String(ObjC.unwrap($.IOHIDServiceClientCopyProperty(service, $("Product"))));
+        if (!/tdie|[pe]ACC/.test(name)) continue;
+        var event = $.IOHIDServiceClientCopyEvent(service, 15, 0, 0);
+        if (event.isNil()) continue;
+        out.push("HID|" + name + "||" + Math.round($.IOHIDEventGetFloatValue(event, 15 << 16) * 1000));
+      }
+      out.join("\n");
+    ' </dev/null 2>/dev/null
+  fi
   echo "===PROCS==="
   ps -axo pid=,pcpu=,rss=,comm= 2>/dev/null | awk '{
     pid=$1; cpu=$2+0; rss=$3+0;
@@ -73,6 +100,26 @@ else
   if [ "$found" -eq 0 ]; then
     echo "AC_ONLY"
   fi
+  echo "===TEMP==="
+  for h in /sys/class/hwmon/hwmon*; do
+    n=""; { read -r n < "$h/name"; } 2>/dev/null
+    case "$n" in
+      coretemp|k10temp|k8temp|zenpower|cpu*|soc*)
+        for f in "$h"/temp*_input; do
+          v=""; { read -r v < "$f"; } 2>/dev/null
+          l=""; { read -r l < "${f%_input}_label"; } 2>/dev/null
+          [ -n "$v" ] && echo "HWMON|$n|$l|$v"
+        done ;;
+    esac
+  done
+  for z in /sys/class/thermal/thermal_zone*; do
+    n=""; { read -r n < "$z/type"; } 2>/dev/null
+    case "$n" in
+      x86_pkg_temp|*cpu*|*CPU*|*soc*|*SOC*|acpitz)
+        v=""; { read -r v < "$z/temp"; } 2>/dev/null
+        [ -n "$v" ] && echo "ZONE|$n||$v" ;;
+    esac
+  done
   echo "===PROCS==="
   ps -eo pid=,pcpu=,rss=,comm= 2>/dev/null | awk '{
     pid=$1; cpu=$2+0; rss=$3+0;
@@ -191,6 +238,7 @@ public enum TelemetryParser {
             memoryUsedBytes: memUsed,
             memoryTotalBytes: memTotal,
             power: power,
+            temperatureCelsius: parseTemperature(sections["TEMP"] ?? []),
             processes: processes,
             latencyMs: latencyMs,
             collectedAt: now
@@ -436,6 +484,32 @@ public enum TelemetryParser {
             return .battery(percent: min(100, max(0, percent)), isCharging: isCharging, timeRemaining: remaining)
         }
         return .acOnly
+    }
+
+    // MARK: - Temperature
+
+    /// Hottest CPU/SoC sensor in °C, or `nil` when the host exposes none (VMs, Intel Macs).
+    /// Lines are `SOURCE|sensor|label|millidegrees`.
+    private static func parseTemperature(_ lines: [String]) -> Double? {
+        let readings = lines.compactMap { line -> (source: String, sensor: String, label: String, celsius: Double)? in
+            let parts = line.trimmingCharacters(in: .whitespaces).components(separatedBy: "|")
+            guard parts.count == 4, let milli = Double(parts[3]) else { return nil }
+            let celsius = milli / 1000.0
+            // Disconnected or sleeping sensors report 0, negative, or absurd values
+            guard celsius > 0, celsius < 130 else { return nil }
+            return (parts[0], parts[1], parts[2], celsius)
+        }
+
+        // Some AMD chips add a fixed offset to Tctl; Tdie is the real temperature when present
+        let hasTdie = readings.contains { $0.label == "Tdie" }
+        let direct = readings.filter { $0.source != "ZONE" && !(hasTdie && $0.label == "Tctl") }
+        let zones = readings.filter { $0.source == "ZONE" && $0.sensor != "acpitz" }
+
+        // Prefer real CPU sensors; the generic ACPI zone is only a last resort
+        for group in [direct, zones, readings] {
+            if let hottest = group.map(\.celsius).max() { return hottest }
+        }
+        return nil
     }
 
     // MARK: - Processes

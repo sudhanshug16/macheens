@@ -138,7 +138,7 @@ struct MenuTelemetryCardView: View {
             }
 
             if let telemetry = machine.telemetry, machine.status.isOnline {
-                // Telemetry Bars (CPU, RAM, Battery/AC)
+                // Telemetry Bars (CPU, RAM, Temperature, Battery/AC)
                 VStack(spacing: 7) {
                     metricRow(
                         label: "CPU",
@@ -152,6 +152,15 @@ struct MenuTelemetryCardView: View {
                         percent: telemetry.memoryPercent,
                         detail: telemetry.formattedMemorySummary,
                         isAlert: telemetry.memoryPercent >= store.preferences.highRAMThreshold
+                    )
+
+                    // Always shown, so the open menu never has to resize between polls
+                    metricRow(
+                        label: "Temp",
+                        percent: telemetry.temperatureCelsius ?? 0,
+                        detail: telemetry.temperatureCelsius == nil ? "No sensor" : (telemetry.isHot ? "Hot" : ""),
+                        isAlert: telemetry.isHot,
+                        value: telemetry.formattedTemperature ?? "—"
                     )
 
                     powerRow(telemetry.power)
@@ -223,7 +232,7 @@ struct MenuTelemetryCardView: View {
         }
     }
 
-    private func metricRow(label: String, percent: Double, detail: String, isAlert: Bool) -> some View {
+    private func metricRow(label: String, percent: Double, detail: String, isAlert: Bool, value: String? = nil) -> some View {
         let clamped = min(100.0, max(0.0, percent))
         return VStack(spacing: 3) {
             HStack {
@@ -234,10 +243,12 @@ struct MenuTelemetryCardView: View {
                 Text(detail)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)
-                Text("\(Int(clamped.rounded()))%")
+                Text(value ?? "\(Int(clamped.rounded()))%")
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(isAlert ? Color.orange : Color.primary)
-                    .frame(width: 36, alignment: .trailing)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minWidth: 36, alignment: .trailing)
             }
 
             GeometryReader { geo in
@@ -246,7 +257,7 @@ struct MenuTelemetryCardView: View {
                         .fill(Color.primary.opacity(0.12))
                     Capsule()
                         .fill(isAlert ? Color.orange : Color.accentColor)
-                        .frame(width: max(3, geo.size.width * CGFloat(clamped / 100.0)))
+                        .frame(width: clamped > 0 ? max(3, geo.size.width * CGFloat(clamped / 100.0)) : 0)
                 }
             }
             .frame(height: 5)

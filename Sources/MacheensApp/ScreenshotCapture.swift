@@ -299,6 +299,7 @@ private final class DemoTelemetryClient: TelemetryClient, @unchecked Sendable {
                     memoryUsedBytes: 26_300_000_000,
                     memoryTotalBytes: 38_654_705_664,
                     power: .battery(percent: 62, isCharging: false, timeRemaining: "2h 40m left"),
+                    temperatureCelsius: 71,
                     processes: procs,
                     latencyMs: 9
                 ),
@@ -316,6 +317,7 @@ private final class DemoTelemetryClient: TelemetryClient, @unchecked Sendable {
                     memoryUsedBytes: 35_000_000_000,
                     memoryTotalBytes: 68_719_476_736,
                     power: .acOnly,
+                    temperatureCelsius: 48,
                     processes: [ProcessSnapshot(pid: 901, name: "ollama", cpuPercent: 18.4, memoryBytes: 14_000_000_000)],
                     latencyMs: 11
                 ),
@@ -333,6 +335,7 @@ private final class DemoTelemetryClient: TelemetryClient, @unchecked Sendable {
                     memoryUsedBytes: 14_100_000_000,
                     memoryTotalBytes: 34_359_738_368,
                     power: .acOnly,
+                    temperatureCelsius: 52,
                     processes: [ProcessSnapshot(pid: 512, name: "dockerd", cpuPercent: 11.2, memoryBytes: 850_000_000)],
                     latencyMs: 14
                 ),

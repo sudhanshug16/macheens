@@ -405,7 +405,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             for machine in store.machines {
                 let summary: String
                 if let t = machine.telemetry, machine.status.isOnline {
-                    summary = "\(machine.config.name)  —  CPU \(Int(t.cpuPercent.rounded()))% · RAM \(Int(t.memoryPercent.rounded()))% · \(t.power.shortDisplay)"
+                    summary = "\(machine.config.name)  —  CPU \(Int(t.cpuPercent.rounded()))% · RAM \(Int(t.memoryPercent.rounded()))%\(t.formattedTemperature.map { " · \($0)" } ?? "") · \(t.power.shortDisplay)"
                 } else {
                     summary = "\(machine.config.name)  —  Offline"
                 }
